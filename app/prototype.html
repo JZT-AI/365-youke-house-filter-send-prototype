@@ -1246,7 +1246,7 @@ window.originalTaofangHouseCard=houseCard;
   function matchesHouseFilters(h){const q=query.trim(),community=communityInfo(h);return mainFilterMatches(h)&&(selectedCommunity?community.key===selectedCommunity.key:!q||[h.title,community.name,h.district,h.block,...community.aliases].some(x=>String(x||'').toLowerCase().includes(q.toLowerCase())))&&(!filters.min||h.price>=+filters.min)&&(!filters.max||h.price<=+filters.max)&&(!filters.room||(filters.room==='6plus'?h.room>5:h.room===+filters.room))&&(!filters.areaMin||h.area>=+filters.areaMin)&&(!filters.areaMax||h.area<=+filters.areaMax)&&(!filters.bath||(filters.bath==='4plus'?h.bath>=4:h.bath===+filters.bath))&&(!filters.channel||channelName(h)===filters.channel)}
   function sortHouseRows(rows,s){return rows.sort((a,b)=>{let order=0;if(filters.sort==='priceAsc')order=a.price-b.price;else if(filters.sort==='priceDesc')order=b.price-a.price;else if(filters.sort==='unitAsc')order=a.price/a.area-b.price/b.area;else if(filters.sort==='areaAsc')order=a.area-b.area;else if(filters.sort==='areaDesc')order=b.area-a.area;else{const own=Number(H.owns(s,b.key))-Number(H.owns(s,a.key));if(own)return own;}if(order)return order;const left=H.uploadOrder(s,a.key),right=H.uploadOrder(s,b.key);return right.time-left.time||left.index-right.index;})}
 
-  function list(s){pruneUnavailableSelections(s);return sortHouseRows(s.houses.filter(h=>h.city==='西安'&&H.allowed(s,h)&&(range==='all'||H.owns(s,h.key))&&(range==='mine'||h.status==='上架')&&matchesHouseFilters(h)),s)}
+  function list(s){pruneUnavailableSelections(s);return sortHouseRows(s.houses.filter(h=>h.city==='西安'&&H.allowed(s,h)&&(range==='all'||H.owns(s,h.key))&&matchesHouseFilters(h)),s)}
   // 主营小区沿现有“主营商圈范围 → 小区”维护；以下为本地资料与接口样例。
   const mainProfileKey='365-realtime-broker-main-communities-v2-many';
   let mainProfileIds;try{mainProfileIds=JSON.parse(localStorage.getItem(mainProfileKey)||'null')}catch{}
@@ -1419,17 +1419,19 @@ window.originalTaofangHouseCard=houseCard;
     window.orderConversationMessages?.();
   }
   // 完成通知表示本次尝试已经结束或已到等待上限，不代表采集已成功。
-  function receiveRealtimeUpdate(b,i){if(i.state!=='updating')return;const s=H.get(),h=s.houses.find(h=>h.key===i.key);
+  function receiveRealtimeUpdate(b,i,result={}){const s=H.get(),h=s.houses.find(h=>h.key===i.key);
+    const confirmedDelisted=result.outcome==='delisted'||result.status==='下架'||b.scenario==='delisted'&&i.index===0;
+    if(confirmedDelisted){if(h){h.status='下架';H.save(s)}if(!['updating','ready'].includes(i.state))return;i.state='unavailable';i.error='房源已下架，本套未发送';i.house.status='下架';persistRealtime();paintRealtime();return}
+    if(i.state!=='updating')return;
     const fallback=Date.now()<i.due||b.scenario==='updateFail'&&i.index===0||['unknown','requestFail','slow'].includes(b.scenario);
-    if(b.scenario==='delisted'&&i.index===0){i.state='unavailable';i.error='房源已下架，本套未发送';i.house.status='下架';if(h){h.status='下架';H.save(s)}}
-    else{
+    {
       if(h)i.house={...h};
       if(!fallback){i.house.updatedAt=H.stamp();if(b.scenario==='priceChange')i.house.price=Math.max(1,Number(i.house.price)-5);if(h){Object.assign(h,i.house);H.save(s)}}
       i.updateOutcome=fallback?'unconfirmed':'confirmed';i.state='ready';i.notifiedAt=Date.now();
     }
     persistRealtime();paintRealtime();
   }
-  window.addEventListener('housing-send-update-completed',e=>{const b=realtimeBatches.find(b=>b.id===e.detail.batchId),i=b?.items.find(i=>i.id===e.detail.itemId);if(i)receiveRealtimeUpdate(b,i)});
+  window.addEventListener('housing-send-update-completed',e=>{const b=realtimeBatches.find(b=>b.id===e.detail.batchId),i=b?.items.find(i=>i.id===e.detail.itemId);if(i)receiveRealtimeUpdate(b,i,e.detail)});
   function sendExistingHouses(keys,existingRows=[]){
     if(queryPending||queryError)return;if(activeCustomer==='wang'||customerContext[activeCustomer].expired){showToast('线索已失效，仅可查看历史会话');return}
     const unique=[...new Set(keys)];if(!unique.length){showToast('请先选择房源');return}
@@ -1450,7 +1452,7 @@ window.originalTaofangHouseCard=houseCard;
     if(i.state==='sending'&&Date.now()-i.sendStarted>1600){i.state=b.scenario==='sendFail'&&i.index===0?'sendFailed':'sent';if(i.state==='sendFailed')i.error='卡片未送达。请稍后重新选择发送。';persistRealtime()}
   }}paintRealtime()}
   const rtStyle=document.createElement('style');rtStyle.textContent='.rt-card{position:relative}.rt-card-state{display:flex;align-items:center;gap:7px;font-size:12px;color:#a8632e;padding:9px 2px 1px;line-height:1.6}.rt-pending .picker-card{opacity:.68}.rt-spinner{width:13px;height:13px;border:2px solid #f3d1b8;border-top-color:var(--brand);border-radius:50%;animation:h-upload-spin .9s linear infinite;flex-shrink:0}.rt-picker-hint{margin:0 0 12px;padding:9px 11px;border-radius:8px;background:#fff5ec;color:#9a683f;font-size:12px;line-height:1.6}.rt-demo{padding:16px;border-top:1px solid #e8eaf0;font-size:12px}.rt-demo select{width:100%;padding:9px;margin:10px 0;border:1px solid #ddd;border-radius:7px}.rt-demo button{padding:8px;background:white;border:1px solid #ddd;border-radius:7px;margin:3px}.rt-demo p{line-height:1.7;color:#7b8492}.notes>:not(.rt-demo){display:none}.rt-demo{background:white;border:1px solid #e5e7eb;border-radius:14px}@media(min-width:1100px){.notes{display:block}.stage{grid-template-columns:minmax(400px,1fr) 270px;align-items:start}}';document.head.appendChild(rtStyle);
-  const rtTools=document.createElement('section');rtTools.className='rt-demo';rtTools.innerHTML='<b>房源筛选与发送优化 · 演示</b><p>从客户会话输入框上方「房源」选择我的房源或全部房源。以下场景仅供原型演示。</p><select aria-label="房源更新演示场景"><option value="normal">正常更新后发送</option><option value="priceChange">更新后价格降低5万元（示例）</option><option value="updateFail">首套采集受限，仍发送</option><option value="unknown">无法确认更新结果，仍发送</option><option value="requestFail">更新请求异常，仍发送</option><option value="delisted">明确查到首套下架，沿原规则拦截</option><option value="sendFail">首套卡片发送失败</option><option value="slow">更新无返回，到等待上限仍发送（演示）</option></select><button data-rt-entry>打开选房入口</button><button data-rt-repeat>重复完成通知</button><button data-rt-reset>重置本次演示</button><div class="rt-main-demo"><b>主营小区设置状态</b><div class="rt-main-toggle" role="group" aria-label="主营小区设置状态"><button type="button" data-main-demo-state="configured" aria-pressed="true">已设置</button><button type="button" data-main-demo-state="empty" aria-pressed="false">未设置</button></div><p>在房源列表点击“主营小区”，查看对应效果。</p></div>';
+  const rtTools=document.createElement('section');rtTools.className='rt-demo';rtTools.innerHTML='<b>房源筛选与发送优化 · 演示</b><p>从客户会话输入框上方「房源」选择我的房源或全部房源。明确下架才拦截本套，采集失败或结果不明仍发送。以下场景仅供原型演示。</p><select aria-label="房源更新演示场景"><option value="normal">正常更新后发送</option><option value="priceChange">更新后价格降低5万元（示例）</option><option value="updateFail">首套采集受限，仍发送</option><option value="unknown">无法确认更新结果，仍发送</option><option value="requestFail">更新请求异常，仍发送</option><option value="delisted">发送前确认首套下架，仅拦截本套</option><option value="sendFail">首套卡片发送失败</option><option value="slow">更新无返回，到等待上限仍发送（演示）</option></select><button data-rt-entry>打开选房入口</button><button data-rt-repeat>重复完成通知</button><button data-rt-reset>重置本次演示</button><div class="rt-main-demo"><b>主营小区设置状态</b><div class="rt-main-toggle" role="group" aria-label="主营小区设置状态"><button type="button" data-main-demo-state="configured" aria-pressed="true">已设置</button><button type="button" data-main-demo-state="empty" aria-pressed="false">未设置</button></div><p>在房源列表点击“主营小区”，查看对应效果。</p></div>';
   (document.querySelector('aside.notes')||document.body).prepend(rtTools);
   rtTools.querySelectorAll('[data-main-demo-state]').forEach(button=>button.onclick=()=>setMainDemoState(button.dataset.mainDemoState==='configured'));syncMainDemoControl();
   rtTools.querySelector('select').onchange=e=>realtimeScenario=e.target.value;
@@ -1616,7 +1618,7 @@ window.originalTaofangHouseCard=houseCard;
     state.houses.filter(h=>h.city==='西安'&&H.allowed(state,h)&&!rows.some(row=>row.house.key===h.key)).forEach(h=>{
       const card=document.createElement('template');card.innerHTML=window.originalTaofangHouseCard(channelName(h),escape(h.title),h.room+'室2厅'+h.bath+'卫',h.area+'㎡',escape(H.communityDisplayName(h)||'暂无小区信息'),h.price+'万',Math.round(h.price*10000/h.area)+'元/㎡',h.source==='安居客'?'p2':'p1',true);rows.push({house:h,node:card.content.firstElementChild});
     });
-    const visible=sortHouseRows(rows.map(row=>row.house).filter(h=>(h.key.startsWith('native:')||H.allowed(state,h))&&(h.status||'上架')==='上架').filter(matchesHouseFilters),state);
+    const visible=sortHouseRows(rows.map(row=>row.house).filter(h=>(h.key.startsWith('native:')||H.allowed(state,h))).filter(matchesHouseFilters),state);
     content.querySelector('.search').outerHTML=houseSearch();content.querySelector('.picker-filterbar').outerHTML=houseFilters();
     content.insertAdjacentHTML('afterbegin',rtPickerHint()+'<div class="h-segment h-native-range-tabs"><button class="on">全部房源</button><button data-h-native-mine>我的房源</button></div>');
     content.querySelector('.picker-filterbar').insertAdjacentHTML('afterend',houseCount(visible.length));
@@ -1678,7 +1680,7 @@ window.originalTaofangHouseCard=houseCard;
 <script src="report-shared.js"></script>
   <script src="app-media.js?v=20261126-inline-demo-media"></script>
   <script src="smallb-assets.js?v=20261126-inline-demo-media"></script>
-  <script src="smallb-reports.js?v=20261130-conversation-order"></script>
+  <script src="smallb-reports.js?v=20261130-delisted-boundary"></script>
   <script>
     buildNav();
     const initialScreen=new URLSearchParams(location.search).get('screen')||'chat';

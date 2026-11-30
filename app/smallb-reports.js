@@ -287,7 +287,8 @@ function sbPersistReportSends(){sbWrite('rt-send:report-send-messages-v1',SB.cha
 function sbReportHouseKeys(report){if(!report.comps?.includes('房源'))return [];return [...new Set((report.selected?.房源||[]).map(value=>{const h=window.HousingDemo.get().houses.find(h=>h.key===value||h.title===value);return h?.key||value}))]}
 function sbRefreshReportMessage(message){if(message.customer!==activeCustomer)return;const node=screenEl.querySelector('[data-sb-sent="'+message.id+'"]');if(node)node.outerHTML=sbSentMessageMarkup(message)}
 function sbStartReportDelivery(batch,row){
- const message=SB.chatMessages.find(m=>m.id===row.messageId);if(!message||message.sendInvokedAt||message.reportStatus==='failed')return;
+ const message=SB.chatMessages.find(m=>m.id===row.messageId);if(!message||message.sendInvokedAt||['failed','blocked'].includes(message.reportStatus))return;
+ if(sbReportHasDelistedHouse(message.report)||row.keys.some(key=>batch.houses.find(h=>h.key===key)?.outcome==='delisted')){message.reportStatus='blocked';message.reportBlockReason='delisted';message.blockedAt=Date.now();sbPersistReportSends();sbRefreshReportMessage(message);return}
  if(batch.customer==='wang'||customerContext[batch.customer]?.expired||sbReportDirectlyDisabled(message.report)||sbReportHasDisabledAsset(message.report)){message.reportStatus='failed';sbPersistReportSends();sbRefreshReportMessage(message);return}
  // 已确认的新内容与最后可用内容均已汇入本次报告快照；发出后不再改写它。
  message.cover=sbReportCardCover(message.report);message.reportStatus='sending';message.sendInvokedAt=Date.now();message.transmitCount=(message.transmitCount||0)+1;row.waitFinishedAt=Date.now();
@@ -295,12 +296,15 @@ function sbStartReportDelivery(batch,row){
 }
 function sbAdvanceReportBatch(batch){
  for(const row of batch.reports){const m=SB.chatMessages.find(m=>m.id===row.messageId);if(!m)continue;
-  if(m.reportStatus==='updating'&&(Date.now()>=batch.deadline||row.keys.every(key=>batch.houses.find(h=>h.key===key)?.outcome!=='pending')))sbStartReportDelivery(batch,row);
+  if(m.reportStatus==='updating'&&(row.keys.some(key=>batch.houses.find(h=>h.key===key)?.outcome==='delisted')||Date.now()>=batch.deadline||row.keys.every(key=>batch.houses.find(h=>h.key===key)?.outcome!=='pending')))sbStartReportDelivery(batch,row);
   if(m.reportStatus==='sending'&&Date.now()-m.sendInvokedAt>=450){m.reportStatus=batch.scenario==='sendFail'&&row===batch.reports[0]?'failed':'sent';m.sendCompletedAt=Date.now();sbPersistReportSends();sbRefreshReportMessage(m)}
  }
 }
 function sbResolveReportHouse(batch,key,outcome,house){
- const item=batch.houses.find(item=>item.key===key);if(!item||item.outcome!=='pending')return;
+ const item=batch.houses.find(item=>item.key===key);if(!item)return;
+ const confirmedDelisted=outcome==='delisted'||house?.status==='下架';
+ if(confirmedDelisted){const state=window.HousingDemo.get(),source=state.houses.find(h=>h.key===key||h.title===key);if(source){source.status='下架';window.HousingDemo.save(state)}outcome='delisted'}
+ if(item.outcome!=='pending'){if(confirmedDelisted){item.outcome='delisted';item.notifiedAt=Date.now();sbPersistReportSends();sbAdvanceReportBatch(batch)}return}
  item.outcome=outcome;item.notifiedAt=Date.now();
  if(outcome==='success'&&house){
   for(const row of batch.reports){const m=SB.chatMessages.find(m=>m.id===row.messageId);if(m?.reportStatus==='updating'&&Date.now()<batch.deadline&&row.keys.includes(key))m.report.houseFacts[key]=structuredClone(house)}
@@ -315,7 +319,7 @@ function sbSendReports(ids){
  if(activeCustomer==='wang'||customerContext[activeCustomer]?.expired){showToast('线索已失效，仅可查看历史会话');return}
  if(SB.chatMessages.some(m=>m.kind==='report'&&m.customer===activeCustomer&&unique.includes(m.report.id)&&['updating','sending'].includes(m.reportStatus))){showToast('报告发送中，请勿重复提交');return}
  const now=Date.now(),state=window.HousingDemo.get(),batch={id:'REPORT-'+now+'-'+Math.random().toString(36).slice(2,7),customer:activeCustomer,created:now,deadline:now+SB_REPORT_WAIT_MS,scenario:SB.reportUpdateScenario,houses:[],reports:[]};
- for(const report of selected){const snapshot=sbCurrentReportSnapshot(report),keys=sbReportHouseKeys(snapshot);snapshot.houseFacts={};for(const key of keys){const h=state.houses.find(h=>h.key===key||h.title===key);if(h)snapshot.houseFacts[key]=structuredClone(h);if(!batch.houses.some(item=>item.key===key)){const index=batch.houses.length;batch.houses.push({key,outcome:'pending',due:now+(batch.scenario==='slow'?35000+index*500:3000+index*800),index})}}
+ for(const report of selected){const snapshot=sbCurrentReportSnapshot(report),keys=sbReportHouseKeys(snapshot);snapshot.houseFacts={};for(const key of keys){const h=state.houses.find(h=>h.key===key||h.title===key);if(h)snapshot.houseFacts[key]=structuredClone(h);if(!batch.houses.some(item=>item.key===key)){const index=batch.houses.length;batch.houses.push({key,outcome:'pending',due:now+(['slow','lateDelisted'].includes(batch.scenario)?35000+index*500:3000+index*800),index})}}
   const m=sbPushChatMessage({kind:'report',report:snapshot,cover:sbReportCardCover(snapshot),reportStatus:'updating',batchId:batch.id});batch.reports.push({messageId:m.id,keys});SB.sentReport=snapshot;
  }
  SB.reportBatches.push(batch);
@@ -323,11 +327,20 @@ function sbSendReports(ids){
  sbPersistReportSends();SB.chatReportPick.clear();closeSheet();go(customerContext[batch.customer].chat);
  setTimeout(()=>sbAdvanceReportBatch(batch),SB_REPORT_WAIT_MS);
 }
-function sbAdvanceReportUpdates(){for(const batch of SB.reportBatches){for(const item of batch.houses){if(item.outcome!=='pending'||Date.now()<item.due)continue;const fallback=batch.scenario==='updateFail'||batch.scenario==='partial'&&item.index===0;const source=window.HousingDemo.get().houses.find(h=>h.key===item.key||h.title===item.key);const house=source?structuredClone(source):null;if(house&&!fallback){house.updatedAt=window.HousingDemo.stamp();if(batch.scenario==='priceChange')house.price=Math.max(1,Number(house.price)-5)}window.dispatchEvent(new CustomEvent('report-housing-update-result',{detail:{batchId:batch.id,key:item.key,outcome:fallback?'failed':house?'success':'unconfirmed',house:fallback?null:house}}))}sbAdvanceReportBatch(batch)}}
+function sbAdvanceReportUpdates(){for(const batch of SB.reportBatches){for(const item of batch.houses){
+ if(item.outcome!=='pending'||Date.now()<item.due)continue;
+ const fallback=['updateFail','unknown','requestFail'].includes(batch.scenario)||batch.scenario==='partial'&&item.index===0;
+ const source=window.HousingDemo.get().houses.find(h=>h.key===item.key||h.title===item.key),house=source?structuredClone(source):null;
+ const delisted=['delisted','lateDelisted'].includes(batch.scenario)&&item.index===0;
+ if(house&&delisted)house.status='下架';
+ else if(house&&!fallback){house.updatedAt=window.HousingDemo.stamp();if(batch.scenario==='priceChange')house.price=Math.max(1,Number(house.price)-5)}
+ const outcome=delisted?'delisted':batch.scenario==='unknown'?'unconfirmed':fallback?'failed':house?'success':'unconfirmed';
+ window.dispatchEvent(new CustomEvent('report-housing-update-result',{detail:{batchId:batch.id,key:item.key,outcome,house:fallback?null:house}}));
+ }sbAdvanceReportBatch(batch)}}
 for(const batch of SB.reportBatches)setTimeout(()=>sbAdvanceReportBatch(batch),Math.max(0,batch.deadline-Date.now()));
 setInterval(sbAdvanceReportUpdates,150);
-const sbReportUpdateStyle=document.createElement('style');sbReportUpdateStyle.textContent='.sb-report-send-state{display:flex;align-items:center;gap:7px;margin-top:7px;color:#a96c3f;font-size:12px;line-height:1.6}.sb-report-loading{width:13px;height:13px;border:2px solid #f4d2bb;border-top-color:#ed7139;border-radius:50%;animation:h-upload-spin .9s linear infinite}.sb-report-message-pending .sb-inline-report{opacity:.72}.sb-inline-report:disabled{cursor:default}.sb-choice-header small{display:block;line-height:1.7;margin-top:5px;font-size:11px;color:#8792a2}.sb-report-demo{margin-top:16px;padding-top:14px;border-top:1px solid #eceef2}.sb-report-demo p{font-size:11px}.sb-report-demo select{max-width:100%}';document.head.appendChild(sbReportUpdateStyle);
-const sbReportDemo=document.createElement('section');sbReportDemo.className='sb-report-demo';sbReportDemo.innerHTML='<b>报告内房源更新</b><select aria-label="报告房源更新场景"><option value="normal">通知返回后正常发送</option><option value="priceChange">价格变化后发送（示例）</option><option value="updateFail">更新失败，仍发送</option><option value="partial">部分更新失败，仍发送</option><option value="slow">更新超过30秒，先发送报告</option><option value="sendFail">消息投递失败</option></select><button data-report-entry>打开选择报告</button><button data-report-repeat>重复更新通知</button><p>含房源的报告最多等待30秒；演示区不向客户发送真实消息。</p>';
+const sbReportUpdateStyle=document.createElement('style');sbReportUpdateStyle.textContent='.sb-blocked-edit{border:0;background:transparent;color:var(--brand);padding:6px 0;min-height:32px;font-size:12px} .sb-report-send-state{display:flex;align-items:center;gap:7px;margin-top:7px;color:#a96c3f;font-size:12px;line-height:1.6}.sb-report-loading{width:13px;height:13px;border:2px solid #f4d2bb;border-top-color:#ed7139;border-radius:50%;animation:h-upload-spin .9s linear infinite}.sb-report-message-pending .sb-inline-report{opacity:.72}.sb-inline-report:disabled{cursor:default}.sb-choice-header small{display:block;line-height:1.7;margin-top:5px;font-size:11px;color:#8792a2}.sb-report-demo{margin-top:16px;padding-top:14px;border-top:1px solid #eceef2}.sb-report-demo p{font-size:11px}.sb-report-demo select{max-width:100%}';document.head.appendChild(sbReportUpdateStyle);
+const sbReportDemo=document.createElement('section');sbReportDemo.className='sb-report-demo';sbReportDemo.innerHTML='<b>报告内房源更新</b><select aria-label="报告房源更新场景"><option value="normal">通知返回后正常发送</option><option value="priceChange">价格变化后发送（示例）</option><option value="updateFail">更新失败，仍发送</option><option value="partial">部分更新失败，仍发送</option><option value="unknown">更新结果不明，仍发送</option><option value="delisted">发送前确认房源下架，拦截该份报告</option><option value="lateDelisted">30秒发送后确认下架，不撤回报告</option><option value="slow">更新超过30秒，先发送报告</option><option value="sendFail">消息投递失败</option></select><button data-report-entry>打开选择报告</button><button data-report-repeat>重复更新通知</button><p>含房源的报告最多等待30秒；明确下架拦截该份报告，其他更新异常继续发送。演示区不向客户发送真实消息。</p>';
 (document.querySelector('.rt-demo')||document.querySelector('aside.notes')).appendChild(sbReportDemo);
 sbReportDemo.querySelector('select').onchange=e=>SB.reportUpdateScenario=e.target.value;
 sbReportDemo.querySelector('[data-report-entry]').onclick=()=>{closeSheet();SB.chatReportPick.clear();SB.chatReportQuery='';go('sbChatReports')};
@@ -371,8 +384,8 @@ function sbSentMessageMarkup(message){
     content=asset.type==='视频'?'<video class="sb-sent-media" controls poster="'+(thumb.startsWith('blob:')?'':thumb)+'" src="'+(thumb.startsWith('blob:')?thumb:'报告视频示例.mp4')+'"></video>':'<img class="sb-sent-media" src="'+thumb+'" alt="已发送图片">';
   }
   const state=message.kind==='report'?(message.reportStatus||'sent'):'sent';
-  const copy=state==='updating'?'正在更新报告内房源信息…':state==='sending'?'发送中…':state==='failed'?'发送失败，请稍后重新选择报告发送':'';
-  const status=message.kind==='report'?(copy?'<div class="sb-report-send-state message-send-status" role="status">'+(['updating','sending'].includes(state)?'<span class="sb-report-loading message-send-spinner" aria-hidden="true"></span>':'')+copy+'</div>':''):'<div class="delivery-state">已发送</div>';
+  const copy=state==='updating'?'正在更新报告内房源信息…':state==='sending'?'发送中…':state==='failed'?'发送失败，请稍后重新选择报告发送':state==='blocked'?'报告含已下架房源，请编辑后重新发送':'';
+  const status=message.kind==='report'?(copy?'<div class="sb-report-send-state message-send-status" role="status">'+(['updating','sending'].includes(state)?'<span class="sb-report-loading message-send-spinner" aria-hidden="true"></span>':'')+copy+'</div>'+(state==='blocked'?'<button class="sb-blocked-edit" data-rpt="edit:'+message.report.id+'">编辑报告</button>':''):''):'<div class="delivery-state">已发送</div>';
   return '<div class="message-row me '+(['updating','sending'].includes(state)?'sb-report-message-pending':'')+'" data-sb-sent="'+message.id+'"><span class="real-avatar a2 sm"></span><div class="message-body"><div class="message-meta"><b>我</b><span>'+message.time+'</span></div><div class="sb-sent-content" aria-label="'+(state==='sent'?'已发送':'待发送')+label+'">'+content+'</div>'+status+'</div></div>';
 
 }

@@ -645,7 +645,9 @@
     let riskNicknameEnabled=false;
     function renderMessageState(message){if(current!==customerContext[message.customer].chat)return;const old=screenEl.querySelector(`[data-local-message='${message.id}']`);if(old)old.outerHTML=messageMarkup(message)}
     function finishLocalSend(message){setTimeout(()=>{message.status=message.failure?'failed':'sent';renderMessageState(message)},450)}
-    function queueLocalMessage({text='',html='',incoming=false,nickname=''}={}){if(activeCustomer==='wang'&&!incoming){showToast('线索已失效，仅可查看历史会话');return}const customer=activeCustomer,message={id:++messageSerial,customer,text,html,incoming,nickname,createdAt:Date.now(),time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),status:incoming?'sent':'sending',failure:incoming?'':nextFailure};nextFailure='';localMessages[customer].push(message);go(customerContext[customer].chat,false);screenEl.scrollTop=screenEl.scrollHeight;if(!incoming)finishLocalSend(message);return message}
+    let conversationMessageOrder=0;
+    function nextConversationMessageOrder(){return ++conversationMessageOrder}
+    function queueLocalMessage({text='',html='',incoming=false,nickname=''}={}){if(activeCustomer==='wang'&&!incoming){showToast('线索已失效，仅可查看历史会话');return}const customer=activeCustomer,message={id:++messageSerial,customer,text,html,incoming,nickname,createdAt:Date.now(),timelineOrder:nextConversationMessageOrder(),time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),status:incoming?'sent':'sending',failure:incoming?'':nextFailure};nextFailure='';localMessages[customer].push(message);go(customerContext[customer].chat,false);screenEl.scrollTop=screenEl.scrollHeight;if(!incoming)finishLocalSend(message);return message}
     sendChatMessage=function(){const input=document.getElementById('msgInput');if(!input?.value.trim())return;const text=input.value.trim();if(hasDemoRisk(text)){openSheet('risk-phone');sheet.querySelector('h4').textContent='消息暂未发送';const p=sheet.querySelector('p');if(p)p.textContent='消息包含联系方式或不当用语，请修改后重新发送。输入内容已保留。';return}input.value='';chatDrafts[activeCustomer]='';queueLocalMessage({text})};
     function openRecovery(kind,messageId=null){captureLocalInput();recovery={kind,customer:activeCustomer,origin:current,messageId};go(kind)}
     function recoveryPage(kind){const labels={offlineState:['网络连接不可用','恢复网络并重试'],weakNetwork:['请求超时','重新加载'],serverError:['服务暂时不可用','重试'],sessionExpired:['登录状态已失效','验证身份并继续'],uploadFailed:['文件上传失败','重新上传'],storageFull:['存储空间不足','模拟清理后继续']};const [title,action]=labels[kind];return screen(`<div class='content'><div class='exception-state'><div class='exception-symbol'>${icon('alert',36)}</div><h3>${title}</h3><p>${customerContext[activeCustomer].name}的当前任务和已填写内容已保留。</p><p class='flow-caption'>原型演示：点击下方操作模拟恢复，不调用真实网络、登录或系统设置。</p><button class='primary' data-recover-task>${action}</button><button class='secondary' data-return-task>返回原任务</button></div></div>`,title)}
@@ -1402,7 +1404,7 @@ window.originalTaofangHouseCard=houseCard;
     for(const b of realtimeBatches)for(const i of b.items){
       const list=localMessages[b.customer];if(!list)continue;
       let m=list.find(m=>m.realtimeId===i.id);
-      if(!m){m={id:++messageSerial,customer:b.customer,realtimeId:i.id,createdAt:b.created+i.index,time:b.time,status:'updating'};list.push(m)}
+      if(!m){m={id:++messageSerial,customer:b.customer,realtimeId:i.id,createdAt:b.created,timelineOrder:i.timelineOrder||0,time:b.time,status:'updating'};list.push(m)}
       m.status=i.state==='sent'?'sent':rtPending(i)?'sending':'blocked';
       m.text='[房源卡片] '+i.house.title;
       m.realtimePending=rtPending(i);m.realtimeStatus=rtLabel(i);
@@ -1414,6 +1416,7 @@ window.originalTaofangHouseCard=houseCard;
   function paintRealtime(){
     syncRealtimeMessages();
     if(isNativeChat())for(const b of realtimeBatches.filter(b=>b.customer===activeCustomer))for(const i of b.items){const m=localMessages[b.customer].find(m=>m.realtimeId===i.id);const el=screenEl.querySelector('[data-local-message="'+m.id+'"]');if(el)el.outerHTML=messageMarkup(m);else screenEl.querySelector('.chat-content')?.insertAdjacentHTML('beforeend',messageMarkup(m))}
+    window.orderConversationMessages?.();
   }
   // 完成通知表示本次尝试已经结束或已到等待上限，不代表采集已成功。
   function receiveRealtimeUpdate(b,i){if(i.state!=='updating')return;const s=H.get(),h=s.houses.find(h=>h.key===i.key);
@@ -1433,7 +1436,7 @@ window.originalTaofangHouseCard=houseCard;
     const running=realtimeBatches.find(b=>b.customer===activeCustomer&&b.items.some(rtPending));if(running){showToast('房源发送中，请完成后再提交');return}
     const state=H.get(),houses=unique.map(key=>state.houses.find(h=>h.key===key)||existingRows.find(h=>h.key===key));
     if(houses.some(h=>!h||!H.allowed(state,h)||houseUnavailable(h)||h.status!=='上架')){showToast('部分房源暂不可发送，请重新选择');return}
-    const now=Date.now(),b={id:'SEND-'+now+'-'+(++realtimeSerial),customer:activeCustomer,created:now,time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),scenario:realtimeScenario,range,items:houses.map((h,index)=>({id:'SEND-'+now+'-'+index,key:h.key,house:{...h},index,state:'updating',due:now+(realtimeScenario==='slow'?14000:realtimeScenario==='requestFail'?500:3000)+index*1200,waitUntil:now+6000}))};
+    const now=Date.now(),b={id:'SEND-'+now+'-'+(++realtimeSerial),customer:activeCustomer,created:now,time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),scenario:realtimeScenario,range,items:houses.map((h,index)=>({id:'SEND-'+now+'-'+index,key:h.key,house:{...h},index,timelineOrder:nextConversationMessageOrder(),state:'updating',due:now+(realtimeScenario==='slow'?14000:realtimeScenario==='requestFail'?500:3000)+index*1200,waitUntil:now+6000}))};
     realtimeBatches.push(b);persistRealtime();selected.clear();closeSheet();syncRealtimeMessages();go(customerContext[activeCustomer].chat,false);paintRealtime();
   }
   function advanceRealtime(){for(const b of realtimeBatches){for(const i of b.items){
@@ -1641,6 +1644,7 @@ window.originalTaofangHouseCard=houseCard;
     paintUploadFloating(s);
     entries.sort((a,b)=>a.at-b.at);for(const entry of entries){if(!entry.node)continue;if(entry.message?.housingKey){const temp=document.createElement('template');temp.innerHTML=messageMarkup(entry.message);entry.node.replaceWith(temp.content.firstElementChild);entry.node=body.querySelector('[data-local-message="'+entry.message.id+'"]');}panel.before(entry.node);}
 
+    window.orderConversationMessages?.();
     if(composer&&!composer.querySelector('#sendMsg')&&!input.disabled)composer.insertAdjacentHTML('beforeend','<button id="sendMsg" type="button" aria-label="发送消息">发送</button>');
   }
   go=function(id,push=true){if(id==='housingRecords'&&!['housingRecords','housingRecordDetail'].includes(current)&&!openScopedRecords)recordsScope=null;suggestionsOpen=false;searchDraft=null;suggestionActive=-1;syncHouseMessages(H.get());if(id==='housingUpload'&&current!=='housingUpload')uploadContext={screen:['housingMine','housingAll','homePicker'].includes(current)?current:'housingMine',range};if(id==='housingResults'){recordsContext={...uploadContext};recordsOnlyActive=false;id='housingRecords'}else if(id==='housingRecords'&&!['housingRecords','housingRecordDetail'].includes(current))recordsContext={screen:openScopedRecords?recordsScope.origin:['housingMine','housingAll','homePicker'].includes(current)?current:'housingMine',range};openScopedRecords=false;if(id==='housingMine')recordView=false,swipeOpenKey='',swipeGesture=null,pendingCardRender=false;if(id==='housingMe')id='me';if(id==='housingChat')id=customerContext[activeCustomer]?.chat||'chat';cancelHousingQuery();const result=nativeGo(id,push);if(!hPages.has(id))screenEl.classList.remove('housing-scope');nativeHousing();paintUploadFloating();if(queryPages.has(current))startHousingQuery();else paintHousingQuery();return result};
@@ -1674,7 +1678,7 @@ window.originalTaofangHouseCard=houseCard;
 <script src="report-shared.js"></script>
   <script src="app-media.js?v=20261126-inline-demo-media"></script>
   <script src="smallb-assets.js?v=20261126-inline-demo-media"></script>
-  <script src="smallb-reports.js?v=20261127-message-status"></script>
+  <script src="smallb-reports.js?v=20261130-conversation-order"></script>
   <script>
     buildNav();
     const initialScreen=new URLSearchParams(location.search).get('screen')||'chat';

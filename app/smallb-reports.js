@@ -338,7 +338,7 @@ window.ReportHousingDemo={batches:()=>SB.reportBatches,messages:()=>SB.chatMessa
 SB.chatMessages=sbRead('rt-send:report-send-messages-v1',[]);
 let sbMessageSerial=Math.max(0,...SB.chatMessages.map(m=>Number(m.id)||0));
 function sbPushChatMessage(content){
-  const m={id:++sbMessageSerial,customer:activeCustomer,time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),...content};SB.chatMessages.push(m);return m;
+  const m={id:++sbMessageSerial,customer:activeCustomer,createdAt:Date.now(),timelineOrder:nextConversationMessageOrder(),time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),...content};SB.chatMessages.push(m);return m;
 }
 function sbReportCardCover(report){
   const selected=report.selected||{};
@@ -376,11 +376,27 @@ function sbSentMessageMarkup(message){
   return '<div class="message-row me '+(['updating','sending'].includes(state)?'sb-report-message-pending':'')+'" data-sb-sent="'+message.id+'"><span class="real-avatar a2 sm"></span><div class="message-body"><div class="message-meta"><b>我</b><span>'+message.time+'</span></div><div class="sb-sent-content" aria-label="'+(state==='sent'?'已发送':'待发送')+label+'">'+content+'</div>'+status+'</div></div>';
 
 }
+// All message types share one conversation order; update/send callbacks only replace content.
+window.orderConversationMessages=function(){
+  const body=screenEl.querySelector('.chat-content');if(!body)return;
+  const locals=new Map((localMessages[activeCustomer]||[]).map(m=>[String(m.id),m]));
+  const reports=new Map(SB.chatMessages.filter(m=>m.customer===activeCustomer).map(m=>[String(m.id),m]));
+  const rows=[...body.querySelectorAll(':scope > [data-local-message],:scope > [data-sb-sent]')].map((node,index)=>{
+    const m=node.hasAttribute('data-sb-sent')?reports.get(node.dataset.sbSent):locals.get(node.dataset.localMessage);
+    const batch=m?.batchId?SB.reportBatches.find(b=>b.id===m.batchId):null;
+    return {node,index,at:Number(m?.createdAt||batch?.created||m?.sentAtMs||0),order:Number(m?.timelineOrder||0)};
+  });
+  const sorted=[...rows].sort((a,b)=>a.at-b.at||a.order-b.order||a.index-b.index);
+  if(sorted.every((row,index)=>row.node===rows[index].node))return;
+  const anchor=body.querySelector('[data-native-housing]');
+  for(const row of sorted)body.insertBefore(row.node,anchor||null);
+};
 function sbRenderSentMessages(){
   const body=screenEl.querySelector('.chat-content');
   if(!body)return;
   body.querySelectorAll('[data-sb-sent]').forEach(el=>el.remove());
   body.insertAdjacentHTML('beforeend',SB.chatMessages.filter(message=>message.customer===activeCustomer).map(sbSentMessageMarkup).join(''));
+  window.orderConversationMessages();
   screenEl.scrollTop=screenEl.scrollHeight;
 }
 pages.chat=sbBaseChat;

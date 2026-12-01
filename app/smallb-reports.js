@@ -319,7 +319,7 @@ function sbSendReports(ids){
  if(activeCustomer==='wang'||customerContext[activeCustomer]?.expired){showToast('线索已失效，仅可查看历史会话');return}
  if(SB.chatMessages.some(m=>m.kind==='report'&&m.customer===activeCustomer&&unique.includes(m.report.id)&&['updating','sending'].includes(m.reportStatus))){showToast('报告发送中，请勿重复提交');return}
  const now=Date.now(),state=window.HousingDemo.get(),batch={id:'REPORT-'+now+'-'+Math.random().toString(36).slice(2,7),customer:activeCustomer,created:now,deadline:now+SB_REPORT_WAIT_MS,scenario:SB.reportUpdateScenario,houses:[],reports:[]};
- for(const report of selected){const snapshot=sbCurrentReportSnapshot(report),keys=sbReportHouseKeys(snapshot);snapshot.houseFacts={};for(const key of keys){const h=state.houses.find(h=>h.key===key||h.title===key);if(h)snapshot.houseFacts[key]=structuredClone(h);if(!batch.houses.some(item=>item.key===key)){const index=batch.houses.length;const due=now+(['slow','lateDelisted'].includes(batch.scenario)?35000+index*500:3000+index*800),job=SelectionRefresh.begin(key,{scenario:batch.scenario,index,delay:due-now});batch.houses.push({key,outcome:'pending',due,index,refreshJobId:job.id,reusedFresh:!!job.reused,freshHouse:job.reused?job.house:null})}}
+ for(const report of selected){const snapshot=sbCurrentReportSnapshot(report),keys=sbReportHouseKeys(snapshot);snapshot.houseFacts={};for(const key of keys){const h=state.houses.find(h=>h.key===key||h.title===key);if(h)snapshot.houseFacts[key]=structuredClone(h);if(!batch.houses.some(item=>item.key===key)){const index=batch.houses.length;const due=now+(['slow','lateDelisted'].includes(batch.scenario)?35000+index*500:3000+index*800),job=HouseSendRefresh.begin(key,{scenario:batch.scenario,index,delay:due-now});batch.houses.push({key,outcome:'pending',due,index,refreshJobId:job.id,reusedFresh:!!job.reused,freshHouse:job.reused?job.house:null})}}
   const m=sbPushChatMessage({kind:'report',report:snapshot,cover:sbReportCardCover(snapshot),reportStatus:'updating',batchId:batch.id});batch.reports.push({messageId:m.id,keys});SB.sentReport=snapshot;
  }
  SB.reportBatches.push(batch);
@@ -329,7 +329,7 @@ function sbSendReports(ids){
  setTimeout(()=>sbAdvanceReportBatch(batch),SB_REPORT_WAIT_MS);
 }
 function sbAdvanceReportUpdates(){for(const batch of SB.reportBatches){for(const item of batch.houses){
- if(item.outcome!=='pending')continue;const job=SelectionRefresh.get(item.refreshJobId);
+ if(item.outcome!=='pending')continue;const job=HouseSendRefresh.get(item.refreshJobId);
  if(job){if(job.status==='done')sbResolveReportHouse(batch,item.key,job.outcome,job.house);continue}
  // Compatibility for messages created before shared refresh jobs were introduced.
  if(Date.now()<item.due)continue;const source=window.HousingDemo.get().houses.find(h=>h.key===item.key||h.title===item.key);sbResolveReportHouse(batch,item.key,'unconfirmed',source);

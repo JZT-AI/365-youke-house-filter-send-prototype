@@ -1,8 +1,8 @@
-// Local prototype only. Production reuse window N is pending confirmation.
+// Local prototype only. The current agreed reuse window is provisionally 5 minutes.
 (() => {
   const H=window.HousingDemo,storeKey='youke-shared-house-refresh-demo-v1';
   let jobs=[];try{jobs=JSON.parse(localStorage.getItem(storeKey)||'[]')}catch{}
-  let windowMinutes=Number(localStorage.getItem('youke-refresh-window-demo')||5);
+  const windowMinutes=5;
   const persist=()=>localStorage.setItem(storeKey,JSON.stringify(jobs));
   const latest=key=>jobs.filter(j=>j.key===key).at(-1);
   function begin(key,{scenario='normal',index=0,delay}={}){
@@ -30,6 +30,6 @@
       window.dispatchEvent(new CustomEvent('shared-house-refresh-completed',{detail:{job:j}}));
     }
   }
-  window.HouseSendRefresh={begin,get:id=>jobs.find(j=>j.id===id),latest,jobs:()=>jobs,advance,windowMinutes:()=>windowMinutes,setWindow:n=>{windowMinutes=Math.max(0,Number(n)||0);localStorage.setItem('youke-refresh-window-demo',String(windowMinutes))},reset:()=>{jobs=[];persist()}};
+  window.HouseSendRefresh={begin,get:id=>jobs.find(j=>j.id===id),latest,jobs:()=>jobs,advance,windowMinutes:()=>windowMinutes,reset:()=>{jobs=[];persist()}};
   setInterval(advance,100);
 })();

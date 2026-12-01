@@ -74,7 +74,7 @@
     </main>
   </div>
   <script src="housing-demo-service.js"></script>
-  <script src="send-refresh.js?v=20261201-send-only"></script>
+  <script src="send-refresh.js?v=20261201-five-minutes"></script>
   <script>
     const groups=[
       {name:'登录与身份',items:[['login','手机号登录'],['code','验证码登录'],['identity','选择所在城市'],['citySwitch','城市切换']]},
@@ -1403,7 +1403,7 @@ window.originalTaofangHouseCard=houseCard;
   const persistRealtime=()=>localStorage.setItem(realtimeKey,JSON.stringify(realtimeBatches));
   const rtPending=i=>!['sent','unavailable','sendFailed'].includes(i.state);
   const rtLabel=i=>i.state==='updating'?'正在更新房源信息…':i.state==='sent'?'':i.state==='unavailable'?(i.error||'房源暂不可发送'):i.state==='sendFailed'?'发送失败，本套未送达':'发送中…';
-  const rtPickerHint=()=>'<p class="rt-picker-hint" data-rt-picker-hint>发送前将更新房源信息。</p>';
+  const rtPickerHint=()=>'<p class="rt-picker-hint" data-rt-picker-hint>发送前将自动更新房源信息</p>';
   function syncRealtimeMessages(){
     for(const b of realtimeBatches)for(const i of b.items){
       const list=localMessages[b.customer];if(!list)continue;
@@ -1456,7 +1456,7 @@ window.originalTaofangHouseCard=houseCard;
   const rtTools=document.createElement('section');rtTools.className='rt-demo';rtTools.innerHTML='<b>房源筛选与发送优化 · 演示</b><p>从客户会话输入框上方「房源」选择我的房源或全部房源。明确下架才拦截本套，采集失败或结果不明仍发送。以下场景仅供原型演示。</p><select aria-label="房源更新演示场景"><option value="normal">正常更新后发送</option><option value="priceChange">更新后价格降低5万元（示例）</option><option value="updateFail">首套采集受限，仍发送</option><option value="unknown">无法确认更新结果，仍发送</option><option value="requestFail">更新请求异常，仍发送</option><option value="delisted">发送前确认首套下架，仅拦截本套</option><option value="sendFail">首套卡片发送失败</option><option value="slow">更新无返回，到等待上限仍发送（演示）</option></select><button data-rt-entry>打开选房入口</button><button data-rt-repeat>重复完成通知</button><button data-rt-reset>重置本次演示</button><div class="rt-main-demo"><b>主营小区设置状态</b><div class="rt-main-toggle" role="group" aria-label="主营小区设置状态"><button type="button" data-main-demo-state="configured" aria-pressed="true">已设置</button><button type="button" data-main-demo-state="empty" aria-pressed="false">未设置</button></div><p>在房源列表点击“主营小区”，查看对应效果。</p></div>';
   (document.querySelector('aside.notes')||document.body).prepend(rtTools);
   rtTools.querySelectorAll('[data-main-demo-state]').forEach(button=>button.onclick=()=>setMainDemoState(button.dataset.mainDemoState==='configured'));syncMainDemoControl();
-  rtTools.insertAdjacentHTML('beforeend','<div class="rt-refresh-window"><label>发送复用窗口（演示，分钟）<input type="number" min="0" value="'+HouseSendRefresh.windowMinutes()+'" aria-label="发送复用窗口演示分钟" style="width:70px;margin:8px;border:1px solid #ddd;padding:6px"></label><p>正式N待确认，当前仅演示；发送前自动更新可复用进行中任务或近期成功结果。</p></div>');rtTools.querySelector('[aria-label="发送复用窗口演示分钟"]').onchange=e=>HouseSendRefresh.setWindow(e.target.value);
+  rtTools.insertAdjacentHTML('beforeend','<div class="rt-refresh-window"><b>发送复用窗口：5分钟（暂定）</b><p>从最近一次成功采集完成时起算；信息没有变化也可复用。失败或结果不明不刷新成功时间。</p></div>');
   rtTools.querySelector('select').onchange=e=>realtimeScenario=e.target.value;
   rtTools.querySelector('[data-rt-entry]').onclick=()=>{activeCustomer='lin';range='all';go('housingAll')};
   rtTools.querySelector('[data-rt-repeat]').onclick=()=>{const b=realtimeBatches.at(-1);if(b)b.items.forEach(i=>window.dispatchEvent(new CustomEvent('housing-send-update-completed',{detail:{batchId:b.id,itemId:i.id}})));showToast('已模拟重复通知，卡片不会重复发送')};

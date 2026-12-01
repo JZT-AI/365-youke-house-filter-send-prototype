@@ -74,6 +74,7 @@
     </main>
   </div>
   <script src="housing-demo-service.js"></script>
+  <script src="selection-refresh.js?v=20261201"></script>
   <script>
     const groups=[
       {name:'登录与身份',items:[['login','手机号登录'],['code','验证码登录'],['identity','选择所在城市'],['citySwitch','城市切换']]},
@@ -1326,9 +1327,18 @@ window.originalTaofangHouseCard=houseCard;
   const blockUnavailablePick=e=>{const node=e.target.closest('[data-h-native-key][aria-disabled="true"],.h-house-main[aria-disabled="true"]');if(node&&(e.type==='click'||['Enter',' '].includes(e.key))){e.preventDefault();e.stopImmediatePropagation();}};
   window.addEventListener('click',blockUnavailablePick,true);window.addEventListener('keydown',blockUnavailablePick,true);
   const canManageHouse=(s,key)=>current==='housingMine'&&range==='mine'&&H.owns(s,key);
+  function selectionRefreshMarkup(h){
+    if(!['homePicker','housingAll'].includes(current)||mainIsReport())return '';
+    const j=SelectionRefresh.latest(h.key),busy=j?.status==='pending',unavailable=houseUnavailable(h),updated=cardUpdatedAt(h);
+    return '<button type="button" class="h-selection-update" data-selection-refresh-row="'+escape(h.key)+'" data-selection-update="'+escape(h.key)+'" '+(busy||unavailable?'disabled':'')+' title="'+escape(unavailable?'房源已下架':updated?'最近更新于 '+updated:'暂无更新时间')+'" aria-label="'+(busy?'更新中': '更新')+escape(h.title)+'">'+(busy?'<span class="h-selection-spinner" aria-hidden="true"></span>':ico('refresh',12))+'<span>'+(busy?'更新中':'更新')+'</span></button>';
+  }
+  const selectionRefreshStyle=document.createElement('style');selectionRefreshStyle.textContent='.h-selection-update{position:absolute;right:4px;bottom:4px;z-index:3;display:inline-flex;align-items:center;justify-content:center;gap:3px;min-width:51px;height:26px;padding:3px 6px;border:1px solid #dfe4eb;border-radius:6px;background:rgba(255,255,255,.96);color:#536176;font-size:10px;line-height:1;cursor:pointer;box-shadow:0 1px 4px #24304412}.h-selection-update:disabled{color:#7e8998;background:#f5f7fa;cursor:default}.h-selection-spinner{width:10px;height:10px;border:1.5px solid #dce2e9;border-top-color:#69788e;border-radius:50%;animation:h-upload-spin .9s linear infinite}.h-property-row:has(.h-selection-update) .h-property-update,.h-property-row:has(.h-selection-update) .h-property-update-error{display:none}.rt-picker-hint{background:#f1f4f8!important;color:#68778d!important;font-size:11px!important;white-space:nowrap}';document.head.appendChild(selectionRefreshStyle);
+  window.addEventListener('click',e=>{const button=e.target.closest('[data-selection-update]');if(!button)return;e.preventDefault();e.stopImmediatePropagation();if(button.disabled||queryPending||queryError)return;const key=button.dataset.selectionUpdate,h=H.get().houses.find(h=>h.key===key);if(!h||!H.allowed(H.get(),h)||houseUnavailable(h))return;SelectionRefresh.begin(key,{manual:true,scenario:realtimeScenario});rerender();},true);
+  window.addEventListener('shared-house-refresh-before-apply',e=>{const j=e.detail.job;if(j.manual&&j.outcome==='delisted'&&selected.has(j.key)){selected.delete(j.key);showToast('房源已下架，已取消选择')}});
+  window.addEventListener('shared-house-refresh-completed',e=>{const j=e.detail.job;if(j.manual&&j.outcome==='unconfirmed'&&['homePicker','housingAll'].includes(current))showToast('暂未获取新信息，仍可正常发送');rerender();for(const b of realtimeBatches)for(const i of b.items)if(i.refreshJobId===j.id)receiveRealtimeUpdate(b,i,{outcome:j.outcome,jobId:j.id});});
   function houseCard(h,s,pick=false){
     const manage=canManageHouse(s,h.key)&&!pick,r=s.refreshes.filter(x=>x.key===h.key).at(-1),updating=r?.status==='processing',updated=cardUpdatedAt(h),unavailable=houseUnavailable(h);
-    return '<article class="h-card h-property-row '+(unavailable?'h-house-unavailable ':'')+(manage&&swipeOpenKey===h.key?'is-swipe-open':'')+'" data-house="'+escape(h.key)+'" data-h-listing-status="'+escape(h.status||'上架')+'" '+(manage?'data-h-swipe-key="'+escape(h.key)+'"':'')+'>'+(manage?'<div class="h-swipe-actions" aria-label="房源快捷操作" aria-hidden="'+(swipeOpenKey===h.key?'false':'true')+'"><button tabindex="'+(swipeOpenKey===h.key?0:-1)+'" data-h-refresh="'+escape(h.key)+'" '+(updating?'disabled':'')+'>'+ico('refresh',18)+'<span>更新</span></button><button tabindex="'+(swipeOpenKey===h.key?0:-1)+'" class="h-swipe-delete" data-h-delete="'+escape(h.key)+'">'+ico('trash',18)+'<span>删除</span></button></div>':'')+'<div class="h-swipe-front"><div class="h-house-main" '+(pick?(unavailable?'role="button" aria-disabled="true" tabindex="-1"':'data-h-pick="'+escape(h.key)+'" role="button" aria-disabled="false" tabindex="0"'):'')+'>'+(pick?'<span class="h-select-mark '+(selected.has(h.key)?'on':'')+'">'+(selected.has(h.key)?ico('check',16):'')+'</span>':'')+'<div class="h-cover" style="background-position:'+(h.source==='安居客'?'100% 0':'0 0')+'"><span class="picker-source">'+escape(channelName(h))+'</span>'+listingBadge(h)+'</div><div class="h-house-copy"><div class="h-property-title"><h4>'+escape(h.title)+'</h4>'+(manage?'<button class="h-house-more" data-h-more="'+escape(h.key)+'" aria-label="'+escape(H.communityDisplayName(h)||'暂无小区信息')+'更多操作" aria-haspopup="dialog"><span aria-hidden="true">⋯</span></button>':'')+'</div>'+'<div class="h-muted">'+h.room+'室2厅 · '+h.area+'㎡ · 南北</div><div class="h-muted h-card-location">'+escape(houseLocationText(h))+'</div><div class="h-price">'+h.price+'万<small>'+Math.round(h.price*10000/h.area)+'元/㎡</small></div><div class="h-property-update" aria-live="polite">'+(updating?'更新中…':updated?'更新于 '+escape(updated):'更新时间暂无记录')+'</div>'+(r?.status==='failed'?'<div class="h-property-update-error">本次更新失败，保留上次成功信息</div>':'')+'</div></div></div></article>';
+    return '<article class="h-card h-property-row '+(unavailable?'h-house-unavailable ':'')+(manage&&swipeOpenKey===h.key?'is-swipe-open':'')+'" data-house="'+escape(h.key)+'" data-h-listing-status="'+escape(h.status||'上架')+'" '+(manage?'data-h-swipe-key="'+escape(h.key)+'"':'')+'>'+(manage?'<div class="h-swipe-actions" aria-label="房源快捷操作" aria-hidden="'+(swipeOpenKey===h.key?'false':'true')+'"><button tabindex="'+(swipeOpenKey===h.key?0:-1)+'" data-h-refresh="'+escape(h.key)+'" '+(updating?'disabled':'')+'>'+ico('refresh',18)+'<span>更新</span></button><button tabindex="'+(swipeOpenKey===h.key?0:-1)+'" class="h-swipe-delete" data-h-delete="'+escape(h.key)+'">'+ico('trash',18)+'<span>删除</span></button></div>':'')+'<div class="h-swipe-front"><div class="h-house-main" '+(pick?(unavailable?'role="button" aria-disabled="true" tabindex="-1"':'data-h-pick="'+escape(h.key)+'" role="button" aria-disabled="false" tabindex="0"'):'')+'>'+(pick?'<span class="h-select-mark '+(selected.has(h.key)?'on':'')+'">'+(selected.has(h.key)?ico('check',16):'')+'</span>':'')+'<div class="h-cover" style="background-position:'+(h.source==='安居客'?'100% 0':'0 0')+'"><span class="picker-source">'+escape(channelName(h))+'</span>'+listingBadge(h)+(pick?selectionRefreshMarkup(h):'')+'</div><div class="h-house-copy"><div class="h-property-title"><h4>'+escape(h.title)+'</h4>'+(manage?'<button class="h-house-more" data-h-more="'+escape(h.key)+'" aria-label="'+escape(H.communityDisplayName(h)||'暂无小区信息')+'更多操作" aria-haspopup="dialog"><span aria-hidden="true">⋯</span></button>':'')+'</div>'+'<div class="h-muted">'+h.room+'室2厅 · '+h.area+'㎡ · 南北</div><div class="h-muted h-card-location">'+escape(houseLocationText(h))+'</div><div class="h-price">'+h.price+'万<small>'+Math.round(h.price*10000/h.area)+'元/㎡</small></div><div class="h-property-update" aria-live="polite">'+(updating?'更新中…':updated?'更新于 '+escape(updated):'更新时间暂无记录')+'</div>'+(r?.status==='failed'?'<div class="h-property-update-error">本次更新失败，保留上次成功信息</div>':'')+'</div></div>'+'</div></article>';
   }
   function uploadedHouseCard(h){return '<div data-h-open-mini="'+escape(h.key)+'" role="button" tabindex="0" class="h-uploaded-house" aria-label="打开'+escape(H.communityDisplayName(h)||'暂无小区信息')+'小程序房源详情">'+window.originalTaofangHouseCard(channelName(h),escape(h.title),h.room+'室2厅'+h.bath+'卫',h.area+'㎡',escape(H.communityDisplayName(h)||'暂无小区信息'),h.price+'万',Math.round(h.price*10000/h.area)+'元/㎡',h.source==='安居客'?'p2':'p1',false)+'</div>'}
   function setOpenHouseSwipe(key=''){
@@ -1399,7 +1409,7 @@ window.originalTaofangHouseCard=houseCard;
   const persistRealtime=()=>localStorage.setItem(realtimeKey,JSON.stringify(realtimeBatches));
   const rtPending=i=>!['sent','unavailable','sendFailed'].includes(i.state);
   const rtLabel=i=>i.state==='updating'?'正在更新房源信息…':i.state==='sent'?'':i.state==='unavailable'?(i.error||'房源暂不可发送'):i.state==='sendFailed'?'发送失败，本套未送达':'发送中…';
-  const rtPickerHint=()=>'<p class="rt-picker-hint" data-rt-picker-hint>发送前将更新房源信息。</p>';
+  const rtPickerHint=()=>'<p class="rt-picker-hint" data-rt-picker-hint>发送前自动更新，手动更新可先看最新信息。</p>';
   function syncRealtimeMessages(){
     for(const b of realtimeBatches)for(const i of b.items){
       const list=localMessages[b.customer];if(!list)continue;
@@ -1419,17 +1429,12 @@ window.originalTaofangHouseCard=houseCard;
     window.orderConversationMessages?.();
   }
   // 完成通知表示本次尝试已经结束或已到等待上限，不代表采集已成功。
-  function receiveRealtimeUpdate(b,i,result={}){const s=H.get(),h=s.houses.find(h=>h.key===i.key);
-    const confirmedDelisted=result.outcome==='delisted'||result.status==='下架'||b.scenario==='delisted'&&i.index===0;
-    if(confirmedDelisted){if(h){h.status='下架';H.save(s)}if(!['updating','ready'].includes(i.state))return;i.state='unavailable';i.error='房源已下架，本套未发送';i.house.status='下架';persistRealtime();paintRealtime();return}
+  function receiveRealtimeUpdate(b,i,result={}){const s=H.get(),h=s.houses.find(h=>h.key===i.key),job=SelectionRefresh.get(i.refreshJobId);
+    const outcome=result.outcome||job?.outcome;
+    const confirmedDelisted=outcome==='delisted'||result.status==='下架';
+    if(confirmedDelisted){if(h&&h.status!=='下架'){h.status='下架';H.save(s)}if(!['updating','ready'].includes(i.state))return;i.state='unavailable';i.error='房源已下架，本套未发送';i.house.status='下架';persistRealtime();paintRealtime();return}
     if(i.state!=='updating')return;
-    const fallback=Date.now()<i.due||b.scenario==='updateFail'&&i.index===0||['unknown','requestFail','slow'].includes(b.scenario);
-    {
-      if(h)i.house={...h};
-      if(!fallback){i.house.updatedAt=H.stamp();if(b.scenario==='priceChange')i.house.price=Math.max(1,Number(i.house.price)-5);if(h){Object.assign(h,i.house);H.save(s)}}
-      i.updateOutcome=fallback?'unconfirmed':'confirmed';i.state='ready';i.notifiedAt=Date.now();
-    }
-    persistRealtime();paintRealtime();
+    if(h)i.house={...h};i.updateOutcome=outcome==='success'?'confirmed':'unconfirmed';i.state='ready';i.notifiedAt=Date.now();persistRealtime();paintRealtime();
   }
   window.addEventListener('housing-send-update-completed',e=>{const b=realtimeBatches.find(b=>b.id===e.detail.batchId),i=b?.items.find(i=>i.id===e.detail.itemId);if(i)receiveRealtimeUpdate(b,i,e.detail)});
   function sendExistingHouses(keys,existingRows=[]){
@@ -1439,10 +1444,12 @@ window.originalTaofangHouseCard=houseCard;
     const state=H.get(),houses=unique.map(key=>state.houses.find(h=>h.key===key)||existingRows.find(h=>h.key===key));
     if(houses.some(h=>!h||!H.allowed(state,h)||houseUnavailable(h)||h.status!=='上架')){showToast('部分房源暂不可发送，请重新选择');return}
     const now=Date.now(),b={id:'SEND-'+now+'-'+(++realtimeSerial),customer:activeCustomer,created:now,time:new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'}),scenario:realtimeScenario,range,items:houses.map((h,index)=>({id:'SEND-'+now+'-'+index,key:h.key,house:{...h},index,timelineOrder:nextConversationMessageOrder(),state:'updating',due:now+(realtimeScenario==='slow'?14000:realtimeScenario==='requestFail'?500:3000)+index*1200,waitUntil:now+6000}))};
-    realtimeBatches.push(b);persistRealtime();selected.clear();closeSheet();syncRealtimeMessages();go(customerContext[activeCustomer].chat,false);paintRealtime();
+    for(const i of b.items){const j=SelectionRefresh.begin(i.key,{scenario:b.scenario,index:i.index,delay:i.due-now});i.refreshJobId=j.id;if(j.reused){i.house={...j.house};i.state='ready';i.updateOutcome='confirmed';i.reusedFresh=true}}
+    realtimeBatches.push(b);persistRealtime();selected.clear();closeSheet();syncRealtimeMessages();go(customerContext[activeCustomer].chat,false);advanceRealtime();
   }
   function advanceRealtime(){for(const b of realtimeBatches){for(const i of b.items){
-    if(i.state==='updating'&&Date.now()>=Math.min(i.due,i.waitUntil))window.dispatchEvent(new CustomEvent('housing-send-update-completed',{detail:{batchId:b.id,itemId:i.id}}));
+    const job=SelectionRefresh.get(i.refreshJobId);
+    if(i.state==='updating'&&(job?.status==='done'||Date.now()>=i.waitUntil))receiveRealtimeUpdate(b,i,{outcome:job?.status==='done'?job.outcome:'unconfirmed',jobId:job?.id});
     if(i.state==='ready'&&!b.items.slice(0,i.index).some(rtPending)){
       const s=H.get(),h=s.houses.find(h=>h.key===i.key)||i.house;
       if(customerContext[b.customer].expired||b.customer==='wang'||!H.allowed(s,h)||h.status!=='上架'||b.range==='mine'&&!H.owns(s,i.key)){i.state='unavailable';i.error=h.status!=='上架'?'房源已下架，本套未发送':'房源或会话当前不可发送，本套未发送'}
@@ -1455,10 +1462,11 @@ window.originalTaofangHouseCard=houseCard;
   const rtTools=document.createElement('section');rtTools.className='rt-demo';rtTools.innerHTML='<b>房源筛选与发送优化 · 演示</b><p>从客户会话输入框上方「房源」选择我的房源或全部房源。明确下架才拦截本套，采集失败或结果不明仍发送。以下场景仅供原型演示。</p><select aria-label="房源更新演示场景"><option value="normal">正常更新后发送</option><option value="priceChange">更新后价格降低5万元（示例）</option><option value="updateFail">首套采集受限，仍发送</option><option value="unknown">无法确认更新结果，仍发送</option><option value="requestFail">更新请求异常，仍发送</option><option value="delisted">发送前确认首套下架，仅拦截本套</option><option value="sendFail">首套卡片发送失败</option><option value="slow">更新无返回，到等待上限仍发送（演示）</option></select><button data-rt-entry>打开选房入口</button><button data-rt-repeat>重复完成通知</button><button data-rt-reset>重置本次演示</button><div class="rt-main-demo"><b>主营小区设置状态</b><div class="rt-main-toggle" role="group" aria-label="主营小区设置状态"><button type="button" data-main-demo-state="configured" aria-pressed="true">已设置</button><button type="button" data-main-demo-state="empty" aria-pressed="false">未设置</button></div><p>在房源列表点击“主营小区”，查看对应效果。</p></div>';
   (document.querySelector('aside.notes')||document.body).prepend(rtTools);
   rtTools.querySelectorAll('[data-main-demo-state]').forEach(button=>button.onclick=()=>setMainDemoState(button.dataset.mainDemoState==='configured'));syncMainDemoControl();
+  rtTools.insertAdjacentHTML('beforeend','<div class="rt-refresh-window"><label>发送复用窗口（演示，分钟）<input type="number" min="0" value="'+SelectionRefresh.windowMinutes()+'" aria-label="发送复用窗口演示分钟" style="width:70px;margin:8px;border:1px solid #ddd;padding:6px"></label><p>正式N待确认，当前仅演示；上方场景也适用于选房卡片的主动更新。</p></div>');rtTools.querySelector('[aria-label="发送复用窗口演示分钟"]').onchange=e=>SelectionRefresh.setWindow(e.target.value);
   rtTools.querySelector('select').onchange=e=>realtimeScenario=e.target.value;
   rtTools.querySelector('[data-rt-entry]').onclick=()=>{activeCustomer='lin';range='all';go('housingAll')};
   rtTools.querySelector('[data-rt-repeat]').onclick=()=>{const b=realtimeBatches.at(-1);if(b)b.items.forEach(i=>window.dispatchEvent(new CustomEvent('housing-send-update-completed',{detail:{batchId:b.id,itemId:i.id}})));showToast('已模拟重复通知，卡片不会重复发送')};
-  rtTools.querySelector('[data-rt-reset]').onclick=()=>{realtimeBatches=[];persistRealtime();for(const list of Object.values(localMessages))for(let i=list.length-1;i>=0;i--)if(list[i].realtimeId)list.splice(i,1);H.reset();go('chat',false);paintRealtime()};
+  rtTools.querySelector('[data-rt-reset]').onclick=()=>{realtimeBatches=[];persistRealtime();SelectionRefresh.reset();for(const list of Object.values(localMessages))for(let i=list.length-1;i>=0;i--)if(list[i].realtimeId)list.splice(i,1);H.reset();go('chat',false);paintRealtime()};
   window.RealtimeHousingDemo={batches:()=>realtimeBatches,scenario:v=>realtimeScenario=v,open:()=>{range='all';go('housingAll')},submit:keys=>sendExistingHouses(keys),repeat:()=>rtTools.querySelector('[data-rt-repeat]').click()};
   setInterval(advanceRealtime,250);
 
@@ -1612,8 +1620,10 @@ window.originalTaofangHouseCard=houseCard;
     content.querySelectorAll('[data-select-card]').forEach(node=>{
       const title=node.querySelector('.picker-card-info b').textContent,parts=node.querySelector('.picker-card-meta').textContent.split('|').map(x=>x.trim()),channel=node.querySelector('.picker-source').textContent;
       const locationParts=String(parts[2]||'').split('·').map(v=>v.trim()).filter(Boolean),house=state.houses.find(h=>h.title===title)||{key:'native:'+title,title,community:locationParts.length>1?locationParts.slice(1).join('·'):(parts[2]||''),district:'',block:locationParts.length>1?locationParts[0]:'',price:parseFloat(node.querySelector('.picker-card-price').textContent),area:parseFloat(parts[1]),room:Number(parts[0].match(/(\d+)室/)?.[1]||3),bath:Number(parts[0].match(/(\d+)卫/)?.[1]||1),channel,source:channel};
+      if(house.key.startsWith('native:')){const id='ERP-DEMO-'+title.slice(0,8);Object.assign(house,{key:channel+'|610100|'+id,domain:channel,sourceId:id,id:'H-XA-'+id,city:'西安',cityId:'610100',erpAllowed:true,status:'上架',shortLink:'https://m.house365.com/house/'+id});state.houses.push(house)}
       rows.push({house,node});node.remove();
     });
+    localStorage.setItem(H.KEY,JSON.stringify(state));
     // 保留完整原型中的原房源，再使用同一查询范围补充本次已上传及有权使用的房源。
     state.houses.filter(h=>h.city==='西安'&&H.allowed(state,h)&&!rows.some(row=>row.house.key===h.key)).forEach(h=>{
       const card=document.createElement('template');card.innerHTML=window.originalTaofangHouseCard(channelName(h),escape(h.title),h.room+'室2厅'+h.bath+'卫',h.area+'㎡',escape(H.communityDisplayName(h)||'暂无小区信息'),h.price+'万',Math.round(h.price*10000/h.area)+'元/㎡',h.source==='安居客'?'p2':'p1',true);rows.push({house:h,node:card.content.firstElementChild});
@@ -1622,7 +1632,7 @@ window.originalTaofangHouseCard=houseCard;
     content.querySelector('.search').outerHTML=houseSearch();content.querySelector('.picker-filterbar').outerHTML=houseFilters();
     content.insertAdjacentHTML('afterbegin',rtPickerHint()+'<div class="h-segment h-native-range-tabs"><button class="on">全部房源</button><button data-h-native-mine>我的房源</button></div>');
     content.querySelector('.picker-filterbar').insertAdjacentHTML('afterend',houseCount(visible.length));
-    visible.forEach(h=>{const node=rows.find(row=>row.house.key===h.key).node;node.dataset.hNativeKey=h.key;const meta=node.querySelector('.picker-card-meta');meta.textContent=meta.textContent.split('|').slice(0,2).map(v=>v.trim()).join(' | ');let location=node.querySelector('.h-card-location');if(!location){location=document.createElement('div');location.className='picker-card-meta h-card-location';meta.after(location)}location.textContent=houseLocationText(h);const check=node.querySelector('.check');check.classList.toggle('on',selected.has(h.key));check.textContent=selected.has(h.key)?'✓':'';node.setAttribute('aria-selected',String(selected.has(h.key)));applyListingState(node,h,true);submit.before(node)});
+    visible.forEach(h=>{const node=rows.find(row=>row.house.key===h.key).node;node.dataset.hNativeKey=h.key;const meta=node.querySelector('.picker-card-meta');meta.textContent=h.room+'室2厅'+h.bath+'卫 | '+h.area+'㎡';node.querySelector('.picker-card-price').innerHTML=escape(h.price)+'万<small>'+Math.round(h.price*10000/h.area)+'元/㎡</small>';let location=node.querySelector('.h-card-location');if(!location){location=document.createElement('div');location.className='picker-card-meta h-card-location';meta.after(location)}location.textContent=houseLocationText(h);const check=node.querySelector('.check');check.classList.toggle('on',selected.has(h.key));check.textContent=selected.has(h.key)?'✓':'';node.setAttribute('aria-selected',String(selected.has(h.key)));applyListingState(node,h,true);const cover=node.querySelector('.picker-card-cover');cover.setAttribute('role','group');cover.insertAdjacentHTML('beforeend',selectionRefreshMarkup(h));submit.before(node)});
     if(!visible.length)submit.insertAdjacentHTML('beforebegin',emptyHouses(true));
     const count=visible.filter(h=>selected.has(h.key)).length;submit.disabled=!count;submit.textContent='发送已选房源（'+count+'）';
     return template.innerHTML;
@@ -1680,7 +1690,7 @@ window.originalTaofangHouseCard=houseCard;
 <script src="report-shared.js"></script>
   <script src="app-media.js?v=20261126-inline-demo-media"></script>
   <script src="smallb-assets.js?v=20261126-inline-demo-media"></script>
-  <script src="smallb-reports.js?v=20261130-delisted-boundary"></script>
+  <script src="smallb-reports.js?v=20261201-refresh-reuse"></script>
   <script>
     buildNav();
     const initialScreen=new URLSearchParams(location.search).get('screen')||'chat';

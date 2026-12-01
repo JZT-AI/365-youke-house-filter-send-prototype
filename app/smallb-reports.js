@@ -208,7 +208,7 @@ function sbSourceFilters(context){return '<div class="sb-chat-filter sb-source-f
 SB.chatMaterialPick=new Set(); SB.sentAssetIds=[]; SB.chatMaterialFilter='全部';  SB.chatReportQuery=''; SB.chatReportPick=new Set();
 pages.sbChatMaterials=()=>{const list=SB.assets.filter(sbAvailableAsset).filter(a=>sbMatchesSource(a,'chat')).filter(a=>SB.chatMaterialFilter==='全部'||a.type===SB.chatMaterialFilter);return sbPage('选择素材','<div class="sb-choice-header"><span>从素材库挑选照片或视频</span><button data-rpt="goUpload:chat">去上传</button></div>'+sbSourceFilters('chat')+'<div class="sb-chat-filter sb-type-filter" aria-label="素材类型">'+['全部','图片','视频'].map(type=>'<button class="'+(SB.chatMaterialFilter===type?'on':'')+'" aria-pressed="'+(SB.chatMaterialFilter===type)+'" data-rpt="chatMaterialFilter:'+type+'">'+(type==='全部'?'全部类型':type)+'</button>').join('')+'</div><div id="sb-chat-material-list" class="sb-media-grid">'+list.map(a=>'<button class="sb-media-choice '+(SB.chatMaterialPick.has(a.id)?'on':'')+'" data-rpt="toggleChatAsset:'+a.id+'"><span class="sb-media-photo">'+sbMediaPreview(a)+(a.type==='视频'?'<em>▶</em>':'')+'</span><span class="sb-media-check">'+(SB.chatMaterialPick.has(a.id)?'✓':'')+'</span><small>'+a.type+' · '+sbEsc(a.time)+'</small></button>').join('')+'</div>'+(!list.length?'<div class="sb-emptybox">暂无可选素材</div>':'')+'<div class="sb-fixed-action"><button data-rpt="sendAssets" '+(!SB.chatMaterialPick.size?'disabled':'')+'>发送已选素材（'+SB.chatMaterialPick.size+'）</button></div>')};
 function sbSearchableReportTitle(report){return sbReportDirectlyDisabled(report)?'报告暂不可用':report.title}
-pages.sbChatReports=()=>{const q=SB.chatReportQuery.toLowerCase();const reports=SB.reports.filter(r=>sbSearchableReportTitle(r).toLowerCase().includes(q));return sbPage('选择报告','<div class="sb-choice-header"><span>选择已整理好的报告，可多选<small>含房源的报告，发送前会更新房源信息。</small></span><button data-rpt="newFromChat">新建报告</button></div><div class="sb-query"><span>⌕</span><input id="sb-chat-report-query" placeholder="搜索报告标题" value="'+sbEsc(SB.chatReportQuery)+'" autocomplete="off"></div><div id="sb-chat-report-list">'+reports.map(r=>sbReportTile(r,true)).join('')+'</div><div id="sb-chat-report-empty" class="sb-emptybox" '+(reports.length?'hidden':'')+'>没有匹配的报告</div><div class="sb-fixed-action"><button data-rpt="confirmChatReport" '+(!SB.chatReportPick.size?'disabled':'')+'>发送所选报告（'+SB.chatReportPick.size+'）</button></div>')};
+pages.sbChatReports=()=>{const q=SB.chatReportQuery.toLowerCase();const reports=SB.reports.filter(r=>sbSearchableReportTitle(r).toLowerCase().includes(q));return sbPage('选择报告','<div class="sb-choice-header"><span>选择已整理好的报告，可多选<small>发送前会自动更新报告里的房源信息。</small></span><button data-rpt="newFromChat">新建报告</button></div><div class="sb-query"><span>⌕</span><input id="sb-chat-report-query" placeholder="搜索报告标题" value="'+sbEsc(SB.chatReportQuery)+'" autocomplete="off"></div><div id="sb-chat-report-list">'+reports.map(r=>sbReportTile(r,true)).join('')+'</div><div id="sb-chat-report-empty" class="sb-emptybox" '+(reports.length?'hidden':'')+'>没有匹配的报告</div><div class="sb-fixed-action"><button data-rpt="confirmChatReport" '+(!SB.chatReportPick.size?'disabled':'')+'>发送所选报告（'+SB.chatReportPick.size+'）</button></div>')};
 SB.libraryTab='assets'; SB.selectionMode=''; SB.batchAssets=new Set(); SB.batchReports=new Set(); SB.reportQuery='';
 function sbLibraryBatchBar(){const count=SB.selectionMode==='assets'?SB.batchAssets.size:SB.batchReports.size;return '<div class="sb-batch-bar"><span>已选 '+count+' 项</span><button data-rpt="batchDelete" '+(count?'':'disabled')+'>删除所选</button></div>'}
 pages.sbLibrary=()=>{
@@ -319,23 +319,20 @@ function sbSendReports(ids){
  if(activeCustomer==='wang'||customerContext[activeCustomer]?.expired){showToast('线索已失效，仅可查看历史会话');return}
  if(SB.chatMessages.some(m=>m.kind==='report'&&m.customer===activeCustomer&&unique.includes(m.report.id)&&['updating','sending'].includes(m.reportStatus))){showToast('报告发送中，请勿重复提交');return}
  const now=Date.now(),state=window.HousingDemo.get(),batch={id:'REPORT-'+now+'-'+Math.random().toString(36).slice(2,7),customer:activeCustomer,created:now,deadline:now+SB_REPORT_WAIT_MS,scenario:SB.reportUpdateScenario,houses:[],reports:[]};
- for(const report of selected){const snapshot=sbCurrentReportSnapshot(report),keys=sbReportHouseKeys(snapshot);snapshot.houseFacts={};for(const key of keys){const h=state.houses.find(h=>h.key===key||h.title===key);if(h)snapshot.houseFacts[key]=structuredClone(h);if(!batch.houses.some(item=>item.key===key)){const index=batch.houses.length;batch.houses.push({key,outcome:'pending',due:now+(['slow','lateDelisted'].includes(batch.scenario)?35000+index*500:3000+index*800),index})}}
+ for(const report of selected){const snapshot=sbCurrentReportSnapshot(report),keys=sbReportHouseKeys(snapshot);snapshot.houseFacts={};for(const key of keys){const h=state.houses.find(h=>h.key===key||h.title===key);if(h)snapshot.houseFacts[key]=structuredClone(h);if(!batch.houses.some(item=>item.key===key)){const index=batch.houses.length;const due=now+(['slow','lateDelisted'].includes(batch.scenario)?35000+index*500:3000+index*800),job=SelectionRefresh.begin(key,{scenario:batch.scenario,index,delay:due-now});batch.houses.push({key,outcome:'pending',due,index,refreshJobId:job.id,reusedFresh:!!job.reused,freshHouse:job.reused?job.house:null})}}
   const m=sbPushChatMessage({kind:'report',report:snapshot,cover:sbReportCardCover(snapshot),reportStatus:'updating',batchId:batch.id});batch.reports.push({messageId:m.id,keys});SB.sentReport=snapshot;
  }
  SB.reportBatches.push(batch);
+ for(const item of batch.houses)if(item.reusedFresh)sbResolveReportHouse(batch,item.key,'success',item.freshHouse);
  for(const row of batch.reports)if(!row.keys.length)sbStartReportDelivery(batch,row);
  sbPersistReportSends();SB.chatReportPick.clear();closeSheet();go(customerContext[batch.customer].chat);
  setTimeout(()=>sbAdvanceReportBatch(batch),SB_REPORT_WAIT_MS);
 }
 function sbAdvanceReportUpdates(){for(const batch of SB.reportBatches){for(const item of batch.houses){
- if(item.outcome!=='pending'||Date.now()<item.due)continue;
- const fallback=['updateFail','unknown','requestFail'].includes(batch.scenario)||batch.scenario==='partial'&&item.index===0;
- const source=window.HousingDemo.get().houses.find(h=>h.key===item.key||h.title===item.key),house=source?structuredClone(source):null;
- const delisted=['delisted','lateDelisted'].includes(batch.scenario)&&item.index===0;
- if(house&&delisted)house.status='下架';
- else if(house&&!fallback){house.updatedAt=window.HousingDemo.stamp();if(batch.scenario==='priceChange')house.price=Math.max(1,Number(house.price)-5)}
- const outcome=delisted?'delisted':batch.scenario==='unknown'?'unconfirmed':fallback?'failed':house?'success':'unconfirmed';
- window.dispatchEvent(new CustomEvent('report-housing-update-result',{detail:{batchId:batch.id,key:item.key,outcome,house:fallback?null:house}}));
+ if(item.outcome!=='pending')continue;const job=SelectionRefresh.get(item.refreshJobId);
+ if(job){if(job.status==='done')sbResolveReportHouse(batch,item.key,job.outcome,job.house);continue}
+ // Compatibility for messages created before shared refresh jobs were introduced.
+ if(Date.now()<item.due)continue;const source=window.HousingDemo.get().houses.find(h=>h.key===item.key||h.title===item.key);sbResolveReportHouse(batch,item.key,'unconfirmed',source);
  }sbAdvanceReportBatch(batch)}}
 for(const batch of SB.reportBatches)setTimeout(()=>sbAdvanceReportBatch(batch),Math.max(0,batch.deadline-Date.now()));
 setInterval(sbAdvanceReportUpdates,150);
